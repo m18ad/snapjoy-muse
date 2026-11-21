@@ -2,6 +2,8 @@ import * as THREE from "three";
 import type { GangId } from "./gangs";
 import { GANG_HQ, districtHQ, type District } from "./worldData";
 import { registerOwnerChangedHook, type Owner } from "./territoryState";
+import { makeNoise } from "./noiseState";
+import type { NpcAi } from "./npcBrain";
 
 export type NPCMode = "patrol" | "combat";
 export type NPCKind = "gang" | "defender";
@@ -30,6 +32,8 @@ export type NPCState = {
   // True while this ally is "inside" a vehicle the player boarded them into —
   // hidden and paused until the player exits the vehicle.
   boarded: boolean;
+  /** Daily-life behaviour (role, route, reactions). Created the first time the NPC is simulated. */
+  ai?: NpcAi;
 };
 
 export const NPCS: NPCState[] = [];
@@ -117,6 +121,8 @@ export function damageNPC(n: NPCState, amount: number) {
   if (n.hp <= 0) {
     n.dead = true;
     n.respawn = n.kind === "defender" ? DEFENDER_RESPAWN_SECS : 4;
+    // Everyone nearby hears someone fall.
+    makeNoise(n.pos.x, n.pos.z, "death");
   }
 }
 

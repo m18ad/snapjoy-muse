@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { makeNoise } from "./noiseState";
 
 export type Tracer = {
   id: number;
@@ -18,4 +19,6 @@ let nextId = 1;
 export function spawnTracer(start: THREE.Vector3, dir: THREE.Vector3, len = 45, hit = false) {
   TRACERS.push({ id: nextId++, start: start.clone(), dir: dir.clone(), len, hit, life: TRACER_LIFETIME });
   if (TRACERS.length > MAX_TRACERS) TRACERS.shift();
+  // Every shot can be heard: nearby characters react to it.
+  makeNoise(start.x, start.z, "shot");
 }

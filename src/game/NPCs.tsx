@@ -7,6 +7,7 @@ import { lodLevel, PROXY_GEO, PROXY_Y } from "./characterLod";
 import { solidMaterial } from "./city/textures";
 import { GANGS, PLAYER_GANG, type GangId } from "./gangs";
 import { NPCS, npcRoster, spawnNPC, respawnPosition, type NPCState } from "./npcState";
+import { createAi, ensureGrid, stepBrain } from "./npcBrain";
 import { resolveCollision, districtAt } from "./worldData";
 import { groundHeight } from "./terrain";
 import { playerState, damagePlayer } from "./playerState";
@@ -29,6 +30,9 @@ const ROSTER_POLL_MS = 300;
 const FOLLOWER_ENGAGE_RANGE = 22;
 const FOLLOWER_HOLD_DIST = 10;
 const HOSTILE_SCAN_RANGE = DETECT_RANGE * 2;
+// NPCs further than this from the camera only think a couple of times a second.
+const AI_FAR = 150;
+const AI_FAR_INTERVAL = 0.4;
 
 export function NPCs({ count = 12 }: { count?: number }) {
   useEffect(() => {
@@ -70,8 +74,8 @@ function NPCUnit({ npc }: { npc: NPCState }) {
   const marker = useRef<THREE.Mesh>(null!);
   const { camera, size } = useThree();
 
-  useFrame((_, dt) => {
-    const dtc = Math.min(dt, 0.05);
+  useFrame((state, dt) => {
+    let dtc = Math.min(dt, 0.05);
     const r = refs.current;
     if (!r || !r.root) return;
 
@@ -97,6 +101,22 @@ function NPCUnit({ npc }: { npc: NPCState }) {
       if (proxy.current) proxy.current.visible = false;
       npc.screenVisible = false;
       return;
+    }
+
+    // Daily-life brain (role, route, reactions). Created the first time this NPC is simulated.
+    const ai = (npc.ai ??= createAi(npc));
+    ensureGrid(state.clock.elapsedTime, NPCS);
+
+    // Distance-based simulation: NPCs far from the camera think only a few times a second, using the
+    // time collected in between, so a large population stays cheap.
+    const camD = Math.hypot(npc.pos.x - camera.position.x, npc.pos.z - camera.position.z);
+    if (camD > AI_FAR) {
+      ai.acc += dtc;
+      if (ai.acc < AI_FAR_INTERVAL) return;
+      dtc = Math.min(ai.acc, 0.6);
+      ai.acc = 0;
+    } else {
+      ai.acc = 0;
     }
 
     const pp = playerState.pos;
@@ -131,6 +151,11 @@ function NPCUnit({ npc }: { npc: NPCState }) {
         if (d < DETECT_RANGE && d < bestD) { bestD = d; nearestThreat = o; }
       }
       if (nearestThreat) wantsCombat = true;
+    }
+
+    // The Outcasts do not pick fights: unless they are hurt, or defending, they run instead.
+    if (wantsCombat && ai.role === "hide" && npc.kind !== "defender" && npc.hp >= 100 && !following && !nearestThreat) {
+      wantsCombat = false;
     }
 
     if (wantsCombat) npc.mode = "combat";
@@ -200,22 +225,9 @@ function NPCUnit({ npc }: { npc: NPCState }) {
         npc.dir.set(dx / d, 0, dz / d);
       }
     } else {
-      npc.phase += dtc;
-      if (npc.phase > 3) {
-        npc.phase = 0;
-        npc.dir.set(Math.random() * 2 - 1, 0, Math.random() * 2 - 1).normalize();
-      }
-      const nx = npc.pos.x + npc.dir.x * npc.speed * dtc;
-      const nz = npc.pos.z + npc.dir.z * npc.speed * dtc;
-      const resolved = resolveCollision(npc.pos.x, npc.pos.z, nx, nz, 0.5);
-      if (resolved.x === npc.pos.x && resolved.z === npc.pos.z) npc.dir.multiplyScalar(-1);
-      npc.pos.x = resolved.x; npc.pos.z = resolved.z;
-
-      const distHome = Math.hypot(npc.pos.x - npc.home.x, npc.pos.z - npc.home.z);
-      if (distHome > npc.wanderRadius) {
-        const towardHome = new THREE.Vector3(npc.home.x - npc.pos.x, 0, npc.home.z - npc.pos.z).normalize();
-        npc.dir.copy(towardHome);
-      }
+      // Not fighting and not following: live a day (post, route, training, gathering, roaming, hiding,
+      // investigating noises). See npcBrain.ts.
+      stepBrain(npc, dtc, hostile ? { x: hx, z: hz, dist: distToHostile } : null);
     }
 
     // Level of detail: the full body up close, one simple figure at mid range, nothing far away.
