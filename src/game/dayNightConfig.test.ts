@@ -6,6 +6,7 @@ import {
   DUSK_FRACTION,
   daylightWeight,
   MIN_SUN_INTENSITY,
+  nightFactor,
   updateSun,
 } from "./dayNightConfig";
 
@@ -25,6 +26,19 @@ describe("FORGOTTEN Daylight and Dusk", () => {
   it("keeps a clear visibility floor throughout the cycle", () => {
     expect(MIN_AMBIENT_INTENSITY + MIN_HEMISPHERE_INTENSITY).toBeGreaterThanOrEqual(0.6);
     expect(MIN_SUN_INTENSITY).toBeGreaterThanOrEqual(0.9);
+  });
+});
+
+describe("FORGOTTEN Night", () => {
+  it("is dark in the middle of the dusk phase and not by day", () => {
+    expect(nightFactor(0.35)).toBe(0);
+    expect(nightFactor(0.7)).toBe(0);
+    expect(nightFactor(0.87)).toBe(1);
+    expect(nightFactor(0.0)).toBe(0);
+  });
+  it("fades in and out smoothly", () => {
+    expect(Math.abs(nightFactor(0.8199) - nightFactor(0.8201))).toBeLessThan(0.01);
+    expect(Math.abs(nightFactor(0.9399) - nightFactor(0.9401))).toBeLessThan(0.02);
   });
 });
 

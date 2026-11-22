@@ -6,6 +6,7 @@ import { AuthScreen } from "@/game/AuthScreen";
 import { applyProfileToGameState, loadProfile } from "@/game/profileSync";
 import { AwakeningIntro } from "@/game/AwakeningIntro";
 import { authState } from "@/game/authState";
+import { ACCOUNTS_ENABLED, GUEST_NAME } from "@/game/accounts";
 import { stopMenuMusic, startGameMusic } from "@/game/audio";
 
 const GameScene = lazy(() =>
@@ -36,8 +37,36 @@ export const Route = createFileRoute("/")({
 function Index() {
   return (
     <ClientOnly fallback={<div className="fixed inset-0 bg-background" />}>
-      <IndexGate />
+      {ACCOUNTS_ENABLED ? <IndexGate /> : <GuestGate />}
     </ClientOnly>
+  );
+}
+
+/**
+ * No accounts for now: after the intro the player goes straight into the world. There is no sign-up
+ * screen and nothing talks to the online database (the multiplayer, profile and economy code all do
+ * nothing without a signed-in user). Turn accounts back on in src/game/accounts.ts.
+ */
+function GuestGate() {
+  const [introComplete, setIntroComplete] = useState(false);
+
+  useEffect(() => {
+    authState.userId = null;
+    authState.username = GUEST_NAME;
+  }, []);
+
+  useEffect(() => {
+    if (introComplete) {
+      stopMenuMusic();
+      startGameMusic();
+    }
+  }, [introComplete]);
+
+  if (!introComplete) return <AwakeningIntro onContinue={() => setIntroComplete(true)} />;
+  return (
+    <Suspense fallback={<div className="fixed inset-0 bg-background" />}>
+      <GameScene />
+    </Suspense>
   );
 }
 

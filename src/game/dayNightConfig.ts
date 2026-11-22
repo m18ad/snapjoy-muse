@@ -32,6 +32,19 @@ export function daylightWeight(phase: number) {
   return 1 - smooth((t - DAYLIGHT_END + half) / PHASE_BLEND_FRACTION);
 }
 
+/**
+ * 0 by day and at sunset, 1 in the deep of the night. The dusk phase starts as a sunset (warm, orange)
+ * and then turns to real night (dark blue, moonlight, stars) before the next dawn.
+ */
+export function nightFactor(phase: number) {
+  const t = ((phase % 1) + 1) % 1;
+  const smooth = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  return smooth(0.72, 0.82, t) * (1 - smooth(0.93, 0.99, t));
+}
+
 // ---- The sun's path ---------------------------------------------------------------------
 // By day the sun climbs from the east, crosses overhead and sets in the west. By night the same
 // arc continues below the horizon. The world is lit from that direction, so shading, shadows and

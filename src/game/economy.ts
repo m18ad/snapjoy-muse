@@ -4,7 +4,11 @@ import { modifiers, playerState } from "./playerState";
 
 // The server holds every player's Echoes. The game only REPORTS what happened and shows
 // the server's balance (plus an estimate for beings not reported yet).
+//
+// With no account (see accounts.ts) there is no server: everything below stays on this device. Kills
+// add Echoes at once, the Cache hands things over, deaths cost nothing extra, and raids pay a fixed sum.
 const BOUNTY = 50;
+const GUEST_RAID_PAYOUT = 300;
 
 type Client = { rpc: (fn: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> };
 const client = () => db() as unknown as Client;
@@ -56,6 +60,8 @@ export function startEconomySync(): () => void {
 
 /** Buy from the Cache. The server checks the price, your Echoes and what you already own. */
 export async function serverBuy(kind: "weapon" | "vehicle", id: string): Promise<{ ok: boolean; reason?: string }> {
+  // No account, no server: the Cache simply hands it over.
+  if (!authState.userId) return { ok: true };
   const { data, error } = await client().rpc("economy_buy", { p_kind: kind, p_id: id });
   if (error) {
     console.error("[economy] buy failed", error);
@@ -68,6 +74,7 @@ export async function serverBuy(kind: "weapon" | "vehicle", id: string): Promise
 
 /** You fell. The server takes the death tax and pays your killer if another kingdom did it. */
 export async function reportDeath(killerId: string | null) {
+  if (!authState.userId) return; // no account: nothing to report
   const { data, error } = await client().rpc("economy_death", { p_killer: killerId });
   if (error) {
     console.error("[economy] death report failed", error);
@@ -79,6 +86,10 @@ export async function reportDeath(killerId: string | null) {
 
 /** A vault raid: the server picks the payout. Returns it, or 0 if it was refused. */
 export async function claimRaid(bankId: number): Promise<number> {
+  if (!authState.userId) {
+    playerState.money += GUEST_RAID_PAYOUT;
+    return GUEST_RAID_PAYOUT;
+  }
   const { data, error } = await client().rpc("economy_raid", { p_bank: bankId });
   if (error) {
     console.error("[economy] raid failed", error);
