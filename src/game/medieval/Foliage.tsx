@@ -14,7 +14,8 @@ import { hash01, themeOf } from "../city/palette";
 // Outcasts = dense deep forest with ferns and mushrooms, Monsters = sparse dry land with dead trees.
 // Only what is near you is drawn: the world around the camera is rebuilt as you move, using a few
 // instanced meshes per plant type, so thousands of plants cost only a few dozen draw calls.
-// Leaves, bushes, ferns, grass and flowers sway in the wind (trunks, rocks and mushrooms stay still).
+// Leaves, bushes, ferns, grass and flowers sway in the wind (done on the graphics card, so it costs
+// almost nothing); trunks and rocks stay still. ?wind=0 in the URL turns the wind off.
 
 type GroupKey = "tree" | "bush" | "plant" | "grass" | "flower" | "rock" | "mush" | "pebble" | "edgestone";
 
@@ -45,50 +46,6 @@ const GROUPS: Record<GroupKey, Group> = {
   pebble: { cell: 3, radius: 44, cap: 160, roadPad: 0, rectPad: 0.5, salt: 80, prob: () => 1, edge: true },
   edgestone: { cell: 7, radius: 60, cap: 60, roadPad: 0, rectPad: 0.5, salt: 90, prob: () => 0.55, edge: true },
 };
-
-// How much each kind of plant bends in the wind, as a fraction of its own height at the tip.
-const WIND_AMP: Record<GroupKey, number> = {
-  tree: 0.012,
-  bush: 0.02,
-  plant: 0.06,
-  grass: 0.1,
-  flower: 0.08,
-  rock: 0,
-  mush: 0,
-  pebble: 0,
-  edgestone: 0,
-};
-
-// One shared clock for every plant's sway. FoliageInner updates it each frame.
-const WIND = { value: 0 };
-
-/** Makes a material sway: the higher a point is on the plant, the more it moves, gusting from place to place. */
-function addWind(m: THREE.Material, amp: number, tag: string) {
-  if (amp <= 0) return;
-  const prev = m.onBeforeCompile;
-  m.onBeforeCompile = (shader, renderer) => {
-    prev.call(m, shader, renderer);
-    shader.uniforms.uWind = WIND;
-    shader.uniforms.uWindAmp = { value: amp };
-    shader.vertexShader =
-      "uniform float uWind;\nuniform float uWindAmp;\n" +
-      shader.vertexShader.replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
-#ifdef USE_INSTANCING
-  float windPhase = instanceMatrix[3].x * 0.07 + instanceMatrix[3].z * 0.05;
-#else
-  float windPhase = 0.0;
-#endif
-  float windSway = sin(uWind * 1.7 + windPhase) * 0.5 + sin(uWind * 3.1 + windPhase * 1.7) * 0.25;
-  float windH = max(position.y, 0.0);
-  transformed.x += windSway * uWindAmp * windH;
-  transformed.z += windSway * uWindAmp * 0.6 * windH;`,
-      );
-  };
-  const prevKey = m.customProgramCacheKey;
-  m.customProgramCacheKey = () => `${prevKey.call(m)}|wind-${tag}`;
-}
 
 // How much of each group a kingdom's biome has (1 = the Kings' meadow).
 const KINGDOM_MULT: Record<number, Partial<Record<GroupKey, number>>> = {
@@ -172,6 +129,56 @@ function blocked(x: number, z: number, pad: number) {
   return false;
 }
 
+// ---- Wind -------------------------------------------------------------------------------
+// One shared clock for every swaying material. The sway is added to the vertices in the vertex
+// shader: the higher up a vertex is on the plant, the further it moves, so roots stay put and tips
+// swing. Each instance is out of step with its neighbours (its phase comes from where it stands).
+const WIND_ON = typeof window === "undefined" ? true : new URLSearchParams(window.location.search).get("wind") !== "0";
+const WIND_TIME = { value: 0 };
+
+/** How far the top of each kind of plant swings, as a share of its height. 0 = does not sway. */
+function windAmount(group: GroupKey, leaf: boolean): number {
+  switch (group) {
+    case "tree": return leaf ? 0.012 : 0; // leaves move, trunks do not
+    case "bush": return leaf ? 0.025 : 0;
+    case "plant": return 0.05;
+    case "grass": return 0.07;
+    case "flower": return 0.05;
+    default: return 0;
+  }
+}
+
+function addWind(m: THREE.Material, amp: number, height: number, minY: number, key: string) {
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => {
+    prev.call(m, shader, renderer);
+    shader.uniforms.uWind = WIND_TIME;
+    shader.uniforms.uWindAmp = { value: amp };
+    shader.uniforms.uWindH = { value: Math.max(height, 0.001) };
+    shader.uniforms.uWindMin = { value: minY };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nuniform float uWind;\nuniform float uWindAmp;\nuniform float uWindH;\nuniform float uWindMin;",
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+  float wH = clamp((position.y - uWindMin) / uWindH, 0.0, 1.0);
+  float wPh = 0.0;
+  #ifdef USE_INSTANCING
+    wPh = instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.09;
+  #endif
+  float wGust = 0.75 + 0.25 * sin(uWind * 0.45 + wPh * 0.5);
+  float wSway = (sin(uWind * 1.6 + wPh) + 0.4 * sin(uWind * 3.1 + wPh * 1.7)) * wGust;
+  transformed.x += wSway * uWindAmp * uWindH * wH * wH;
+  transformed.z += cos(uWind * 1.2 + wPh * 1.3) * 0.6 * uWindAmp * uWindH * wH * wH;`,
+      );
+  };
+  m.customProgramCacheKey = () => key;
+  m.needsUpdate = true;
+}
+
 // ---- Turning a loaded model into instanced meshes --------------------------------------
 type Part = { mesh: THREE.InstancedMesh; tinted: boolean };
 type SpeciesData = { spec: Spec; ref: number; minY: number; parts: Part[] };
@@ -222,7 +229,7 @@ function extract(scene: THREE.Object3D) {
 }
 
 /** Leaf cards are flat-colour cut-outs, so the leaf colour comes from the instance, not the texture. */
-function leafMaterial(src: THREE.Material, windAmp: number): THREE.Material {
+function leafMaterial(src: THREE.Material): THREE.Material {
   const m = src.clone() as THREE.MeshStandardMaterial;
   m.side = THREE.DoubleSide;
   m.onBeforeCompile = (shader) => {
@@ -232,7 +239,6 @@ function leafMaterial(src: THREE.Material, windAmp: number): THREE.Material {
     );
   };
   m.customProgramCacheKey = () => "foliage-leaf";
-  addWind(m, windAmp, "leaf");
   return m;
 }
 
@@ -245,13 +251,16 @@ function buildSpecies(spec: Spec, scene: THREE.Object3D): SpeciesData {
     geos.forEach((g) => g.dispose());
     if (!geometry) return;
     const leaf = !!spec.leaf && /leaf|leaves/i.test(mat.name);
+    const amp = WIND_ON ? windAmount(spec.group, leaf) : 0;
+    const swaying = spec.group === "plant" || spec.group === "grass" || spec.group === "flower";
     let material: THREE.Material = mat;
     if (leaf) {
-      material = leafMaterial(mat, WIND_AMP[spec.group]);
-    } else if ((mat as THREE.MeshStandardMaterial).alphaTest > 0 || /grass|flower|leaves/i.test(mat.name)) {
+      material = leafMaterial(mat);
+      if (amp > 0) addWind(material, amp, h0, minY, "foliage-leaf-wind");
+    } else if (swaying || (mat as THREE.MeshStandardMaterial).alphaTest > 0 || /grass|flower|leaves/i.test(mat.name)) {
       material = mat.clone();
       material.side = THREE.DoubleSide;
-      addWind(material, WIND_AMP[spec.group], "plant");
+      if (amp > 0) addWind(material, amp, h0, minY, "foliage-wind");
     }
     const mesh = new THREE.InstancedMesh(geometry, material, cap);
     mesh.frustumCulled = false;
@@ -373,13 +382,13 @@ function FoliageInner() {
 
   const last = useRef<{ x: number; z: number } | null>(null);
   const clock = useRef(0);
-  useFrame(({ camera, clock: three }, dt) => {
-    // The wind keeps blowing, whatever else happens.
-    WIND.value = three.elapsedTime;
+  useFrame((state, dt) => {
+    // The wind keeps blowing every frame; only the planting of the plants is rebuilt now and then.
+    WIND_TIME.value = state.clock.elapsedTime;
     clock.current += dt;
     if (clock.current < 0.3) return;
     clock.current = 0;
-    const { x, z } = camera.position;
+    const { x, z } = state.camera.position;
     const l = last.current;
     if (l && Math.hypot(x - l.x, z - l.z) < 7) return;
     last.current = { x, z };
