@@ -8,6 +8,7 @@ import { lowerQuality } from "./quality";
 import { Horses } from "./Horses";
 import { Tunnels } from "./Tunnels";
 import { Haven } from "./Haven";
+import { LightShafts } from "./LightShafts";
 
 // The sky itself (blue gradient, clouds, sun) now lives in medieval/SkyDome, mounted by the City.
 // The old purple mountains, the wasteland beyond the map, the cloud banks, the world border and the
@@ -44,6 +45,7 @@ export function Atmosphere() {
           <Particles />
           <CloudShadows />
           <Birds />
+          <LightShafts />
         </>
       )}
     </>
