@@ -9,15 +9,17 @@ import { ROAD_W } from "../city/layout";
 import { hash01, themeOf } from "../city/palette";
 
 // The living landscape: pines, trees, bushes, ferns, grass, flowers, mushrooms, mossy boulders,
-// pebbles and stone edging along the trails, all from the Stylized Nature kit.
+// fallen logs, pebbles and stone edging along the trails, all from the Stylized Nature kit.
 // Each kingdom is its own biome: Kings = green meadow with pines, Warriors = red-orange autumn,
 // Outcasts = dense deep forest with ferns and mushrooms, Monsters = sparse dry land with dead trees.
 // Only what is near you is drawn: the world around the camera is rebuilt as you move, using a few
 // instanced meshes per plant type, so thousands of plants cost only a few dozen draw calls.
 // Leaves, bushes, ferns, grass and flowers sway in the wind (done on the graphics card, so it costs
 // almost nothing); trunks and rocks stay still. ?wind=0 in the URL turns the wind off.
+// Boulders and fallen logs grow moss on their upper faces. The forest has a thick understory of ferns
+// and small plants, with thinner grass under the trees.
 
-type GroupKey = "tree" | "bush" | "plant" | "grass" | "flower" | "rock" | "mush" | "pebble" | "edgestone";
+type GroupKey = "tree" | "bush" | "plant" | "grass" | "flower" | "rock" | "mush" | "pebble" | "edgestone" | "log";
 
 type Group = {
   cell: number; // size of one placement cell (m)
@@ -34,9 +36,9 @@ const HALF_ROAD = ROAD_W / 2;
 
 const GROUPS: Record<GroupKey, Group> = {
   tree: { cell: 14, radius: 110, cap: 90, roadPad: 3.0, rectPad: 6.0, salt: 10, prob: (_x, _z, f) => 0.12 + 0.6 * f },
-  bush: { cell: 8, radius: 65, cap: 70, roadPad: 1.4, rectPad: 2.5, salt: 20, prob: (_x, _z, f) => 0.2 + 0.3 * f },
-  plant: { cell: 6, radius: 50, cap: 120, roadPad: 0.6, rectPad: 1.5, salt: 30, prob: (_x, _z, f) => 0.28 + 0.3 * f },
-  grass: { cell: 2.4, radius: 34, cap: 520, roadPad: 0.2, rectPad: 0.8, salt: 40, prob: () => 0.85 },
+  bush: { cell: 8, radius: 65, cap: 90, roadPad: 1.4, rectPad: 2.5, salt: 20, prob: (_x, _z, f) => 0.15 + 0.5 * f },
+  plant: { cell: 6, radius: 50, cap: 220, roadPad: 0.6, rectPad: 1.5, salt: 30, prob: (_x, _z, f) => 0.2 + 0.75 * f },
+  grass: { cell: 2.4, radius: 34, cap: 520, roadPad: 0.2, rectPad: 0.8, salt: 40, prob: (_x, _z, f) => 0.85 - 0.4 * f },
   flower: {
     cell: 5, radius: 46, cap: 130, roadPad: 0.4, rectPad: 1.0, salt: 50,
     prob: (x, z) => (0.5 + 0.5 * Math.sin(x * 0.045 + z * 0.031) * Math.cos(z * 0.052 - x * 0.02) > 0.62 ? 0.8 : 0.1),
@@ -45,18 +47,22 @@ const GROUPS: Record<GroupKey, Group> = {
   mush: { cell: 9, radius: 46, cap: 40, roadPad: 0.8, rectPad: 1.5, salt: 70, prob: (_x, _z, f) => (f > 0.45 ? 0.35 : 0.02) },
   pebble: { cell: 3, radius: 44, cap: 160, roadPad: 0, rectPad: 0.5, salt: 80, prob: () => 1, edge: true },
   edgestone: { cell: 7, radius: 60, cap: 60, roadPad: 0, rectPad: 0.5, salt: 90, prob: () => 0.55, edge: true },
+  // Fallen logs and stumps lie about in the woods.
+  log: { cell: 18, radius: 90, cap: 30, roadPad: 3.0, rectPad: 4.0, salt: 100, prob: (_x, _z, f) => 0.04 + 0.45 * f },
 };
 
 // How much of each group a kingdom's biome has (1 = the Kings' meadow).
 const KINGDOM_MULT: Record<number, Partial<Record<GroupKey, number>>> = {
   0: {},
   1: { tree: 0.8, bush: 1.3, plant: 0.6, grass: 0.8, flower: 0.4, rock: 1.6, mush: 0.5 },
-  2: { tree: 1.5, bush: 1.2, plant: 1.6, grass: 1.1, flower: 0.7, mush: 2.2 },
-  3: { tree: 0.55, bush: 0.4, plant: 0.3, grass: 0.45, flower: 0, rock: 2, mush: 0.2 },
+  2: { tree: 1.5, bush: 1.2, plant: 1.6, grass: 1.1, flower: 0.7, mush: 2.2, log: 1.4 },
+  3: { tree: 0.55, bush: 0.4, plant: 0.3, grass: 0.45, flower: 0, rock: 2, mush: 0.2, log: 0.4 },
 };
 
 type Spec = {
   id: string;
+  /** Where the model file is, when it is not in /models/props/<id>.glb. */
+  url?: string;
   group: GroupKey;
   weight: number;
   size: [number, number]; // target size in metres (height, or longest side when by === "len")
@@ -106,6 +112,9 @@ const SPECS: Spec[] = [
   { id: "nature-rockpath-round-wide", group: "edgestone", weight: 1, size: [1.6, 2.6], by: "len" },
   { id: "nature-rockpath-square-small-1", group: "edgestone", weight: 1, size: [1.4, 2.4], by: "len" },
   { id: "nature-rockpath-square-small-2", group: "edgestone", weight: 1, size: [1.4, 2.4], by: "len" },
+  // Fallen log and stump from the nature kit.
+  { id: "log-fallen", url: "/models/nature/tree-log.glb", group: "log", weight: 3, size: [4.5, 8], by: "len" },
+  { id: "log-trunk", url: "/models/nature/tree-trunk.glb", group: "log", weight: 1, size: [1.2, 2.2] },
 ];
 
 // ---- Where things may NOT grow (any building that is still standing) --------------------
@@ -173,6 +182,42 @@ function addWind(m: THREE.Material, amp: number, height: number, minY: number, k
   float wSway = (sin(uWind * 1.6 + wPh) + 0.4 * sin(uWind * 3.1 + wPh * 1.7)) * wGust;
   transformed.x += wSway * uWindAmp * uWindH * wH * wH;
   transformed.z += cos(uWind * 1.2 + wPh * 1.3) * 0.6 * uWindAmp * uWindH * wH * wH;`,
+      );
+  };
+  m.customProgramCacheKey = () => key;
+  m.needsUpdate = true;
+}
+
+// ---- Moss -------------------------------------------------------------------------------
+// Boulders and logs turn green on the faces that point up (and in patches), like rocks in a damp wood.
+function addMoss(m: THREE.Material, key: string) {
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => {
+    prev.call(m, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vMossUp;\nvarying vec3 vMossPos;")
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+  vec3 mossN = objectNormal;
+  vec4 mossW = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    mossN = mat3(instanceMatrix) * mossN;
+    mossW = instanceMatrix * mossW;
+  #endif
+  vMossUp = normalize(mat3(modelMatrix) * mossN).y;
+  vMossPos = (modelMatrix * mossW).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vMossUp;\nvarying vec3 vMossPos;")
+      .replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+  float mN = fract(sin(dot(floor(vMossPos.xz * 2.5), vec2(12.9898, 78.233))) * 43758.5453);
+  float mN2 = fract(sin(dot(floor(vMossPos.xz * 7.0 + 3.7), vec2(39.346, 11.135))) * 24634.6345);
+  float moss = smoothstep(0.38, 0.72, vMossUp + (mN - 0.5) * 0.4 + (mN2 - 0.5) * 0.18);
+  vec3 mossCol = mix(vec3(0.16, 0.30, 0.09), vec3(0.30, 0.46, 0.14), mN2);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, moss * 0.88);`,
       );
   };
   m.customProgramCacheKey = () => key;
@@ -257,6 +302,9 @@ function buildSpecies(spec: Spec, scene: THREE.Object3D): SpeciesData {
     if (leaf) {
       material = leafMaterial(mat);
       if (amp > 0) addWind(material, amp, h0, minY, "foliage-leaf-wind");
+    } else if (spec.group === "rock" || spec.group === "log") {
+      material = mat.clone();
+      addMoss(material, "foliage-moss");
     } else if (swaying || (mat as THREE.MeshStandardMaterial).alphaTest > 0 || /grass|flower|leaves/i.test(mat.name)) {
       material = mat.clone();
       material.side = THREE.DoubleSide;
@@ -265,8 +313,8 @@ function buildSpecies(spec: Spec, scene: THREE.Object3D): SpeciesData {
     const mesh = new THREE.InstancedMesh(geometry, material, cap);
     mesh.frustumCulled = false;
     mesh.count = 0;
-    // Trees and boulders throw sun shadows; every plant catches them (only drawn when shadows are on).
-    mesh.castShadow = spec.group === "tree" || spec.group === "rock";
+    // Trees, boulders and logs throw sun shadows; every plant catches them (only drawn when shadows are on).
+    mesh.castShadow = spec.group === "tree" || spec.group === "rock" || spec.group === "log";
     mesh.receiveShadow = true;
     if (leaf) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
     parts.push({ mesh, tinted: leaf });
@@ -355,7 +403,7 @@ function rebuild(cx: number, cz: number, pools: Map<GroupKey, Pool>) {
 }
 
 function FoliageInner() {
-  const gltfs = useGLTF(SPECS.map((s) => `/models/props/${s.id}.glb`)) as unknown as { scene: THREE.Group }[];
+  const gltfs = useGLTF(SPECS.map((s) => s.url ?? `/models/props/${s.id}.glb`)) as unknown as { scene: THREE.Group }[];
   const key = gltfs.map((g) => g.scene.uuid).join();
 
   const data = useMemo(

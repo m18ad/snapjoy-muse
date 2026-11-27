@@ -1,15 +1,16 @@
 import { useMemo } from "react";
 import * as THREE from "three";
 import { BLOCK_SIZE, GRID, districtAt } from "../worldData";
-import { autumnAt, groundHeight, roadDistance } from "../terrain";
+import { autumnAt, forestAt, groundHeight, roadDistance } from "../terrain";
 import { hash01, themeOf } from "./palette";
 import { ROAD_W } from "./layout";
 
 // The ground of the whole world: one mesh, 8 m grid, painted with vertex colours and a soft detail
 // texture. Four biomes, one per kingdom, blend smoothly into each other:
 //   Kings = green meadow, Warriors = red-orange autumn, Outcasts = deep forest, Monsters = golden dry land.
-// Mountains turn to bare rock on the high ground and steep slopes, and to snow (or ash) on the peaks,
-// each kingdom with its own colours.
+// Under the trees the ground turns to brown leaf litter. Mountains turn to bare rock on the high ground
+// and steep slopes, with moss on the gentler rocky slopes, and to snow (or ash) on the peaks, each
+// kingdom with its own colours.
 
 const STEP = 8;
 const HALF = ((GRID * 2 + 2) * BLOCK_SIZE) / 2;
@@ -41,6 +42,12 @@ const SAND = new THREE.Color("#d9c88f");
 // Broad patches of drier, yellower grass and of damp, darker ground break up the meadow.
 const DRY_PATCH = new THREE.Color("#9a9a48");
 const DAMP_PATCH = new THREE.Color("#3f6a2a");
+// Moss on rocky slopes, and the brown litter of fallen leaves and needles under the trees.
+const MOSS = new THREE.Color("#4d6b34");
+const LITTER_A = new THREE.Color("#6a4a2b");
+const LITTER_B = new THREE.Color("#7d5a33");
+// How much of the forest floor is litter in each kingdom.
+const LITTER_AMOUNT = [0.65, 0.5, 0.72, 0.2];
 const OFFSETS: [number, number][] = [[0, 0], [14, 0], [-14, 0], [0, 14], [0, -14]];
 
 function smooth(a: number, b: number, x: number) {
@@ -88,6 +95,7 @@ function buildTerrain() {
   const uv = new Float32Array(side * side * 2);
   const idx: number[] = [];
   const tmp = new THREE.Color();
+  const litter = new THREE.Color();
   for (let i = 0; i < side; i++) {
     for (let j = 0; j < side; j++) {
       const x = -HALF + i * STEP;
@@ -106,6 +114,7 @@ function buildTerrain() {
       const slope = Math.hypot(sx, sz);
       const rockMix = Math.max(smooth(24, 44, hv), smooth(0.7, 1.1, slope));
       const peakMix = smooth(62, 82, hv);
+      const forest = forestAt(x, z);
 
       const n1 = hash01(Math.floor(x / 16), Math.floor(z / 16), 3);
       const n2 = hash01(Math.floor(x / 9), Math.floor(z / 9), 4);
@@ -122,7 +131,15 @@ function buildTerrain() {
           if (n4 > 0.62) tmp.lerp(DRY_PATCH, (n4 - 0.62) * 1.5);
           else if (n4 < 0.3) tmp.lerp(DAMP_PATCH, (0.3 - n4) * 1.4);
         }
+        // Under the trees the ground is brown with fallen leaves, not bright grass.
+        if (forest > 0.05) {
+          litter.copy(LITTER_A).lerp(LITTER_B, n2);
+          tmp.lerp(litter, Math.min(1, forest * LITTER_AMOUNT[kd] * (0.75 + 0.25 * n1)));
+        }
         if (rockMix > 0) tmp.lerp(ROCK[kd], rockMix * (0.85 + 0.15 * n2));
+        // Moss grows on the rock where it is not too steep and not too high.
+        const moss = (1 - smooth(0.6, 1.0, slope)) * smooth(0.2, 0.55, rockMix) * (1 - peakMix) * (kd === 1 ? 0.15 : kd === 3 ? 0.2 : 0.65);
+        if (moss > 0) tmp.lerp(MOSS, moss * (0.6 + 0.4 * n3));
         if (peakMix > 0) tmp.lerp(PEAK[kd], peakMix);
         r += tmp.r; g += tmp.g; b += tmp.b;
       }
